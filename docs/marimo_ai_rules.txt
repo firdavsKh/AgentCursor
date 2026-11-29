@@ -1,0 +1,9 @@
+# Paste into marimo Settings → AI → custom rules (optional).
+# Only applies to Generate with AI / chat when a non-Cursor edit_model is configured.
+# Cursor Agents ACP does not use these rules — use .cursor/rules/pb-altair.mdc instead.
+
+Prefer Altair / Vega-Lite for charts; use mo.ui.altair_chart for interactive charts.
+Use existing prepared_model DataFrames only (fact_rows_long, dim_category_member, dim_report_period, dim_measure_type, dim_data_scope, dim_table, bridge_category_closure, ref_dim_*). Do not invent column names.
+Respect hierarchy_level, period buckets current_year/previous_year, and signed measure columns.
+Keep marimo cells small and reactive; never redefine the same variable name in multiple cells.
+Include axis titles and clear chart titles. Filter to hierarchy_level == 1 unless the user asks for deeper levels.

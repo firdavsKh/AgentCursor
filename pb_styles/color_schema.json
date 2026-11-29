@@ -1,0 +1,22 @@
+[
+  { "index": 1, "name": "Blue", "hex": "#4E79A7" },
+  { "index": 2, "name": "Light Blue", "hex": "#A0CBE8" },
+  { "index": 3, "name": "Orange", "hex": "#F28E2B" },
+  { "index": 4, "name": "Light Orange", "hex": "#FFBE7D" },
+  { "index": 5, "name": "Green", "hex": "#59A14F" },
+  { "index": 6, "name": "Light Green", "hex": "#8CD17D" },
+  { "index": 7, "name": "Yellow-Brown", "hex": "#B6992D" },
+  { "index": 8, "name": "Yellow", "hex": "#F1CE63" },
+  { "index": 9, "name": "Teal", "hex": "#499894" },
+  { "index": 10, "name": "Light Teal", "hex": "#86BCB6" },
+  { "index": 11, "name": "Red", "hex": "#E15759" },
+  { "index": 12, "name": "Pink", "hex": "#FF9D9A" },
+  { "index": 13, "name": "Dark Gray", "hex": "#79706E" },
+  { "index": 14, "name": "Light Gray", "hex": "#BAB0AC" },
+  { "index": 15, "name": "Magenta", "hex": "#D37295" },
+  { "index": 16, "name": "Light Pink", "hex": "#FABFD2" },
+  { "index": 17, "name": "Purple", "hex": "#B07AA1" },
+  { "index": 18, "name": "Light Purple", "hex": "#D4A6C8" },
+  { "index": 19, "name": "Brown", "hex": "#9D7660" },
+  { "index": 20, "name": "Light Brown", "hex": "#D7B5A6" }
+]

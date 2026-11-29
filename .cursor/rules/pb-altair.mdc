@@ -1,0 +1,37 @@
+---
+description: PB prepared_model + Altair conventions when editing marimo notebooks (Cursor ACP or marimo-pair).
+globs: apps/**/*marimo*.py
+alwaysApply: false
+---
+
+# PB marimo chart conventions
+
+When adding or refactoring analysis/chart cells in this project’s marimo apps:
+
+## Charts
+
+- Prefer **Altair / Vega-Lite** for new interactive charts.
+- Wrap interactive charts with `mo.ui.altair_chart(...)` when the user needs selection/filters.
+- Keep Plotly only if matching existing Plotly cells or the static HTML dashboard exporter.
+
+## Data
+
+- Use existing prepared_model frames already loaded in the notebook (`fact_rows_long`,
+  `dim_category_member`, `dim_report_period`, `dim_measure_type`, `dim_data_scope`,
+  `dim_table`, `bridge_category_closure`, and `ref_dim_*` tables). Do not invent schemas.
+- Respect PB semantics:
+  - `hierarchy_level` (skeleton charts often filter `== 1` for top-level categories)
+  - period buckets `current_year` / `previous_year`
+  - signed measures (`measure_value`, `measure_value_signed`, `balance_contribution_sign`)
+
+## Marimo style
+
+- Keep cells small and reactive; avoid redefining the same name in multiple cells.
+- Prefer reading current cell code / kernel state over blind disk edits when a live
+  session is open (marimo-pair / Agents ACP).
+
+## Cursor surfaces
+
+- **Agents panel + Cursor ACP** (port 3025): primary in-Marimo Cursor path.
+- **marimo-pair** from Cursor IDE: alternate path; do not edit the live `.py` on disk.
+- **Generate with AI** button: not Cursor-backed; needs a separate `edit_model` provider.

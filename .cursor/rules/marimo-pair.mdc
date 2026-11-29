@@ -1,0 +1,47 @@
+---
+description: Pair Cursor Agent with a live marimo notebook (marimo-pair) or remind about Agents ACP.
+globs: apps/**/*marimo*.py
+alwaysApply: false
+---
+
+# Marimo + Cursor Agent
+
+**Preferred for Cursor-inside-Marimo:** Agents panel + ACP
+(`.\scripts\start_cursor_acp.ps1`, port 3025). See `docs/CURSOR_MARIMO.md`.
+
+**Generate with AI** is not Cursor-backed (`edit_model` only).
+
+When the user wants help from **this Cursor IDE chat** on a **running** notebook,
+use the **marimo-pair** skill (do not edit the `.py` on disk while live — kernel
+is source of truth). Chart conventions: `pb-altair` rule.
+
+## Start notebook (agent-ready)
+
+From `AgentCursor`:
+
+```powershell
+python -m marimo edit .\apps\pb_load_all_marimo.py --mcp --no-token
+```
+
+Or skeleton charts:
+
+```powershell
+python -m marimo edit .\apps\pb_skeleton_marimo.py --mcp --no-token
+```
+
+`--no-token` enables auto-discovery for marimo-pair. `--mcp` exposes
+`http://localhost:2718/mcp/server` for Cursor MCP (mostly read/inspect tools).
+
+## Connect from this chat
+
+Ask the agent something like:
+
+> Using the marimo-pair skill, connect to my running marimo notebook at http://localhost:2718
+
+On Windows, run skill scripts through Git Bash, e.g.:
+
+```powershell
+& "C:\Program Files\Git\bin\bash.exe" -lc "bash '/c/Users/user/Desktop/pb/AgentCursor/.cursor/skills/marimo-pair/scripts/discover-servers.sh'"
+```
+
+Requires `jq` and `curl` on PATH (Git Bash + installed `jq`).
