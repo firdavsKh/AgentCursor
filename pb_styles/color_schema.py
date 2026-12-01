@@ -65,6 +65,25 @@ _FALLBACK_PALETTE = [hex_for(n) for n in (
 )]
 
 
+def hex_map_by_rank(codes: list[str]) -> dict[str, str]:
+    """Stable color per code, assigned in rank order from the schema palette."""
+    if not PALETTE:
+        return {str(c): "#79706E" for c in codes}
+    seen: dict[str, str] = {}
+    out: dict[str, str] = {}
+    i = 0
+    for code in codes:
+        key = str(code)
+        if key in seen:
+            out[key] = seen[key]
+            continue
+        hex_ = PALETTE[i % len(PALETTE)]
+        seen[key] = hex_
+        out[key] = hex_
+        i += 1
+    return out
+
+
 def hex_for_code(code: object, default: str = "#79706E") -> str:
     """Stable unique color for a category_code."""
     key = str(code or "").strip()

@@ -967,6 +967,7 @@ def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
     _psc = __import__("importlib").reload(
         __import__("pb_styles.pb1_stacked_chart", fromlist=["build_stacked_bar"])
     )
+    _cf = __import__("importlib").reload(__import__("pb_styles.cip_fob", fromlist=["cip_fob"]))
 
     def _period_sort(keys):
         def _key(v):
@@ -977,13 +978,17 @@ def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
         return sorted(keys, key=_key)
 
     _REGION_CODE_RE = _re.compile(r"^\d+\.\d+\.\d+\.$")
-
     _gdp = _pb_gdp.load_gdp_fact(repo_root=Path(model_dir.value).expanduser().resolve().parent)
 
     _pb6 = facts_in_range[facts_in_range["table_key"].astype(str) == "PB6"].copy()
     _pb6 = _pb6[_pb6["category_code"].astype(str).str.match(_REGION_CODE_RE, na=False)].copy()
     _pb6["hierarchy_level"] = 3
     _pb6["measure_value_signed"] = pd.to_numeric(_pb6["measure_value"], errors="coerce")
+
+    _pb5 = facts_in_range[facts_in_range["table_key"].astype(str) == "PB5"].copy()
+    _pb5 = _pb5[_pb5["category_code"].astype(str).str.match(_REGION_CODE_RE, na=False)].copy()
+    _pb5["hierarchy_level"] = 3
+    _pb5["measure_value_signed"] = pd.to_numeric(_pb5["measure_value"], errors="coerce")
 
     _idx = [
         c
@@ -1007,7 +1012,13 @@ def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
     pb6_region_import, pb6_region_import_long = _scope_pivot("import")
     pb6_region_surplus, pb6_region_surplus_long = _scope_pivot("surplus")
 
-    def _region_panel(frame, title):
+    def _combo(scope: str):
+        return _cf.concat_cip_fob(
+            _pb6[_pb6["data_scope_key"].astype(str) == scope],
+            _pb5[_pb5["data_scope_key"].astype(str) == scope],
+        )
+
+    def _region_panel(frame, title, *, grouped=False):
         order = (
             _period_sort(frame["report_period_key"].astype(str).unique().tolist())
             if not frame.empty
@@ -1015,7 +1026,14 @@ def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
         )
         if frame.empty or not order:
             return None
-        dom, rng = _cs.color_scale_spec(frame)
+        color_src = (
+            frame[frame["price_basis"].astype(str) == _cf.FOB_LABEL]
+            if grouped and "price_basis" in frame.columns
+            else frame
+        )
+        if color_src.empty:
+            color_src = frame
+        dom, rng = _cs.color_scale_spec(color_src)
         return _psc.build_stacked_bar(
             frame,
             _gdp,
@@ -1023,17 +1041,26 @@ def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
             x_title="Period",
             x_order=order,
             title=title,
-            width=280,
+            width=340 if grouped else 280,
             height=420,
-            label_font_size=12,
+            label_font_size=11 if grouped else 12,
             show_legend=True,
             color_domain=dom,
             color_range=rng,
+            group_col="price_basis" if grouped else None,
         )
 
-    _exp_chart = _region_panel(pb6_region_export_long, "PB6 export by region (USD mn, % of GDP)")
-    _imp_chart = _region_panel(pb6_region_import_long, "PB6 import by region (USD mn, % of GDP)")
-    _sur_chart = _region_panel(pb6_region_surplus_long, "PB6 surplus by region (USD mn, % of GDP)")
+    _exp_chart = _region_panel(pb6_region_export_long, "PB6 export by region (FOB, USD mn, % of GDP)")
+    _imp_chart = _region_panel(
+        _combo("import"),
+        "Import by region: FOB vs CIP (USD mn, % of GDP)",
+        grouped=True,
+    )
+    _sur_chart = _region_panel(
+        _combo("surplus"),
+        "Saldo by region: FOB vs CIP (USD mn, % of GDP)",
+        grouped=True,
+    )
     _parts = [c for c in (_exp_chart, _imp_chart, _sur_chart) if c is not None]
     if not _parts:
         pb6_region_chart = mo.md("_No PB6 region rows in the selected range._")
@@ -1124,41 +1151,332 @@ def pb56_country_heading(mo):
     mo.md(r"""
     ### Country (PB5, PB6)
 
-    Export / import / surplus stacked bars (top 12 plus Other), then outline tables.
+    Countries ranked by latest-period |export| + |import| (max of PB5 and PB6) into **Top 10**, **11-25**, **26-50**, and **>51**. Each band: PB5 export / import / saldo, then PB6 export / import CIF / import FOB / saldo CIF / saldo FOB. One legend per cell; country colors are constant across charts.
     """)
     return
 
 
 @app.cell(hide_code=True)
-def pb5_country_chart(Path, facts_in_range, mo, model_dir, pd):
-    _re = __import__("re")
+def country_band_data(Path, facts_in_range, model_dir):
+    _il = __import__("importlib")
+    _il.reload(_il.import_module("pb_styles.color_schema"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _pb_gdp = _il.reload(_il.import_module("pb_gdp"))
+    _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+
+    pb5_country_long = _cb.geo_frame(facts_in_range, "PB5")
+    pb6_country_long = _cb.geo_frame(facts_in_range, "PB6")
+    country_rank = _cb.rank_countries(pb5_country_long, pb6_country_long)
+    country_hex = _cb.color_map(country_rank)
+    country_gdp = _pb_gdp.load_gdp_fact(
+        repo_root=Path(model_dir.value).expanduser().resolve().parent
+    )
+    return (
+        country_gdp,
+        country_hex,
+        country_rank,
+        pb5_country_long,
+        pb6_country_long,
+    )
+
+
+@app.cell(hide_code=True)
+def pb5_country_top10(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+):
     _alt = __import__("altair")
-    _cs = __import__("importlib").reload(
-        __import__("pb_styles.color_schema", fromlist=["COLOR_SCHEMA"])
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'top10'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb5_country_top10 = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb5_country_long, "export"), f"PB5 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB5 import - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB5 saldo - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB5 countries in {_label}._",
+        width=260,
+        height=440,
     )
-    _pb_gdp = __import__("importlib").reload(__import__("pb_gdp"))
-    _psc = __import__("importlib").reload(
-        __import__("pb_styles.pb1_stacked_chart", fromlist=["build_stacked_bar"])
+    pb5_country_top10
+    return
+
+
+@app.cell(hide_code=True)
+def pb6_country_top10(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+    pb6_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'top10'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb6_country_top10 = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb6_country_long, "export"), f"PB6 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB6 import CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "import"), f"PB6 import FOB - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB6 saldo CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "surplus", "saldo"), f"PB6 saldo FOB - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB6 countries in {_label}._",
+        width=200,
+        height=440,
     )
+    pb6_country_top10
+    return
 
-    def _period_sort(keys):
-        def _key(v):
-            m = _re.match(r"^(\d{4})-Q([1-4])$", str(v).strip())
-            if not m:
-                return (0, 0, str(v))
-            return (int(m.group(1)), int(m.group(2)), str(v))
-        return sorted(keys, key=_key)
 
-    _COUNTRY_CODE_RE = _re.compile(r"^\d+\.\d+\.\d+\.\d+\.$")
-    _TOP_N = 12
+@app.cell(hide_code=True)
+def pb5_country_11_25(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'r11_25'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb5_country_11_25 = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb5_country_long, "export"), f"PB5 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB5 import - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB5 saldo - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB5 countries in {_label}._",
+        width=260,
+        height=440,
+    )
+    pb5_country_11_25
+    return
 
-    _gdp = _pb_gdp.load_gdp_fact(repo_root=Path(model_dir.value).expanduser().resolve().parent)
 
-    _pb5 = facts_in_range[facts_in_range["table_key"].astype(str) == "PB5"].copy()
-    _pb5 = _pb5[_pb5["category_code"].astype(str).str.match(_COUNTRY_CODE_RE, na=False)].copy()
-    _pb5["hierarchy_level"] = 4
-    _pb5["measure_value_signed"] = pd.to_numeric(_pb5["measure_value"], errors="coerce")
+@app.cell(hide_code=True)
+def pb6_country_11_25(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+    pb6_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'r11_25'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb6_country_11_25 = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb6_country_long, "export"), f"PB6 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB6 import CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "import"), f"PB6 import FOB - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB6 saldo CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "surplus", "saldo"), f"PB6 saldo FOB - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB6 countries in {_label}._",
+        width=200,
+        height=440,
+    )
+    pb6_country_11_25
+    return
 
+
+@app.cell(hide_code=True)
+def pb5_country_26_50(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'r26_50'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb5_country_26_50 = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb5_country_long, "export"), f"PB5 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB5 import - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB5 saldo - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB5 countries in {_label}._",
+        width=260,
+        height=440,
+    )
+    pb5_country_26_50
+    return
+
+
+@app.cell(hide_code=True)
+def pb6_country_26_50(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+    pb6_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'r26_50'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb6_country_26_50 = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb6_country_long, "export"), f"PB6 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB6 import CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "import"), f"PB6 import FOB - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB6 saldo CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "surplus", "saldo"), f"PB6 saldo FOB - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB6 countries in {_label}._",
+        width=200,
+        height=440,
+    )
+    pb6_country_26_50
+    return
+
+
+@app.cell(hide_code=True)
+def pb5_country_51p(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'r51p'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb5_country_51p = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb5_country_long, "export"), f"PB5 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB5 import - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB5 saldo - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB5 countries in {_label}._",
+        width=260,
+        height=440,
+    )
+    pb5_country_51p
+    return
+
+
+@app.cell(hide_code=True)
+def pb6_country_51p(
+    country_gdp,
+    country_hex,
+    country_rank,
+    mo,
+    pb5_country_long,
+    pb6_country_long,
+):
+    _alt = __import__("altair")
+    _il = __import__("importlib")
+    _psc = _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _BAND = 'r51p'
+    _label = dict((k, lab) for k, lab, *_ in _cb.BANDS)[_BAND]
+    pb6_country_51p = _cb.render_band_cell(
+        [
+            (_cb.scope_frame(pb6_country_long, "export"), f"PB6 export - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "import"), f"PB6 import CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "import"), f"PB6 import FOB - {_label}"),
+            (_cb.scope_frame(pb5_country_long, "surplus", "saldo"), f"PB6 saldo CIF - {_label}"),
+            (_cb.scope_frame(pb6_country_long, "surplus", "saldo"), f"PB6 saldo FOB - {_label}"),
+        ],
+        rank_df=country_rank,
+        band_key=_BAND,
+        hex_by_code=country_hex,
+        gdp=country_gdp,
+        psc=_psc,
+        alt=_alt,
+        mo=mo,
+        empty_msg=f"_No PB6 countries in {_label}._",
+        width=200,
+        height=440,
+    )
+    pb6_country_51p
+    return
+
+
+@app.cell(hide_code=True)
+def pb5_country_chart(facts_in_range, pd):
+    _il = __import__("importlib")
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _pb5 = _cb.geo_frame(facts_in_range, "PB5")
     _idx = [
         c
         for c in (
@@ -1170,8 +1488,9 @@ def pb5_country_chart(Path, facts_in_range, mo, model_dir, pd):
         if c in _pb5.columns
     ] or ["category_code", "category_name_primary"]
 
-    def _scope_pivot(scope: str):
-        frame = _pb5[_pb5["data_scope_key"].astype(str) == scope].copy()
+
+    def _scope_pivot(*names):
+        frame = _cb.scope_frame(_pb5, *names)
         if frame.empty:
             return pd.DataFrame(), frame
         table = pd.pivot_table(
@@ -1182,121 +1501,18 @@ def pb5_country_chart(Path, facts_in_range, mo, model_dir, pd):
         )
         return table, frame
 
-    pb5_country_export, _exp_df = _scope_pivot("export")
-    pb5_country_import, _imp_df = _scope_pivot("import")
-    pb5_country_surplus, _sur_df = _scope_pivot("surplus")
 
-    def _top_countries(frame, n=_TOP_N, by_abs=False):
-        if frame is None or frame.empty:
-            return frame
-        periods = _period_sort(frame["report_period_key"].astype(str).unique().tolist())
-        latest = periods[-1]
-        summed = (
-            frame[frame["report_period_key"].astype(str) == latest]
-            .groupby("category_code")["measure_value_signed"]
-            .sum()
-        )
-        top = summed.abs().nlargest(n).index if by_abs else summed.nlargest(n).index
-        main = frame[frame["category_code"].isin(top)].copy()
-        rest = frame[~frame["category_code"].isin(top)]
-        if rest.empty:
-            return main
-        other = (
-            rest.groupby(["report_period_key"], as_index=False)["measure_value_signed"]
-            .sum()
-        )
-        other["category_code"] = "Other"
-        other["category_name_primary"] = "Other"
-        other["hierarchy_level"] = 4
-        if "parent_category_code" in frame.columns:
-            other["parent_category_code"] = ""
-        return pd.concat([main, other], ignore_index=True)
-
-    def _country_panel(frame, title):
-        order = (
-            _period_sort(frame["report_period_key"].astype(str).unique().tolist())
-            if not frame.empty
-            else []
-        )
-        if frame.empty or not order:
-            return None
-        dom, rng = _cs.color_scale_spec(frame)
-        return _psc.build_stacked_bar(
-            frame,
-            _gdp,
-            x_col="report_period_key",
-            x_title="Period",
-            x_order=order,
-            title=title,
-            width=280,
-            height=420,
-            label_font_size=11,
-            show_legend=True,
-            color_domain=dom,
-            color_range=rng,
-        )
-
-    _exp_chart = _country_panel(
-        _top_countries(_exp_df),
-        f"PB5 export by country (top {_TOP_N} + Other, USD mn, % of GDP)",
-    )
-    _imp_chart = _country_panel(
-        _top_countries(_imp_df),
-        f"PB5 import by country (top {_TOP_N} + Other, USD mn, % of GDP)",
-    )
-    _sur_chart = _country_panel(
-        _top_countries(_sur_df, by_abs=True),
-        f"PB5 surplus by country (top {_TOP_N} by |surplus| + Other, USD mn, % of GDP)",
-    )
-    _parts = [c for c in (_exp_chart, _imp_chart, _sur_chart) if c is not None]
-    if not _parts:
-        pb5_country_chart = mo.md("_No PB5 country rows in the selected range._")
-    else:
-        _canvas = (
-            _alt.hconcat(*_parts).resolve_scale(color="independent", y="independent")
-            if len(_parts) > 1
-            else _parts[0]
-        )
-        pb5_country_chart = mo.ui.altair_chart(
-            _canvas.configure_axisY(grid=False, ticks=False, labels=False, domain=False)
-            .configure_legend(orient="bottom", labelLimit=280, titleLimit=200, columns=2)
-        )
-
-    pb5_country_chart
-
+    pb5_country_export, _ = _scope_pivot("export")
+    pb5_country_import, _ = _scope_pivot("import")
+    pb5_country_surplus, _ = _scope_pivot("surplus", "saldo")
     return pb5_country_export, pb5_country_import, pb5_country_surplus
 
 
 @app.cell(hide_code=True)
-def pb6_country_chart(Path, facts_in_range, mo, model_dir, pd):
-    _re = __import__("re")
-    _alt = __import__("altair")
-    _cs = __import__("importlib").reload(
-        __import__("pb_styles.color_schema", fromlist=["COLOR_SCHEMA"])
-    )
-    _pb_gdp = __import__("importlib").reload(__import__("pb_gdp"))
-    _psc = __import__("importlib").reload(
-        __import__("pb_styles.pb1_stacked_chart", fromlist=["build_stacked_bar"])
-    )
-
-    def _period_sort(keys):
-        def _key(v):
-            m = _re.match(r"^(\d{4})-Q([1-4])$", str(v).strip())
-            if not m:
-                return (0, 0, str(v))
-            return (int(m.group(1)), int(m.group(2)), str(v))
-        return sorted(keys, key=_key)
-
-    _COUNTRY_CODE_RE = _re.compile(r"^\d+\.\d+\.\d+\.\d+\.$")
-    _TOP_N = 12
-
-    _gdp = _pb_gdp.load_gdp_fact(repo_root=Path(model_dir.value).expanduser().resolve().parent)
-
-    _pb6 = facts_in_range[facts_in_range["table_key"].astype(str) == "PB6"].copy()
-    _pb6 = _pb6[_pb6["category_code"].astype(str).str.match(_COUNTRY_CODE_RE, na=False)].copy()
-    _pb6["hierarchy_level"] = 4
-    _pb6["measure_value_signed"] = pd.to_numeric(_pb6["measure_value"], errors="coerce")
-
+def pb6_country_chart(facts_in_range, pd):
+    _il = __import__("importlib")
+    _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
+    _pb6 = _cb.geo_frame(facts_in_range, "PB6")
     _idx = [
         c
         for c in (
@@ -1308,8 +1524,9 @@ def pb6_country_chart(Path, facts_in_range, mo, model_dir, pd):
         if c in _pb6.columns
     ] or ["category_code", "category_name_primary"]
 
-    def _scope_pivot(scope: str):
-        frame = _pb6[_pb6["data_scope_key"].astype(str) == scope].copy()
+
+    def _scope_pivot(*names):
+        frame = _cb.scope_frame(_pb6, *names)
         if frame.empty:
             return pd.DataFrame(), frame
         table = pd.pivot_table(
@@ -1320,88 +1537,10 @@ def pb6_country_chart(Path, facts_in_range, mo, model_dir, pd):
         )
         return table, frame
 
-    pb6_country_export, _exp_df = _scope_pivot("export")
-    pb6_country_import, _imp_df = _scope_pivot("import")
-    pb6_country_surplus, _sur_df = _scope_pivot("surplus")
 
-    def _top_countries(frame, n=_TOP_N, by_abs=False):
-        if frame is None or frame.empty:
-            return frame
-        periods = _period_sort(frame["report_period_key"].astype(str).unique().tolist())
-        latest = periods[-1]
-        summed = (
-            frame[frame["report_period_key"].astype(str) == latest]
-            .groupby("category_code")["measure_value_signed"]
-            .sum()
-        )
-        top = summed.abs().nlargest(n).index if by_abs else summed.nlargest(n).index
-        main = frame[frame["category_code"].isin(top)].copy()
-        rest = frame[~frame["category_code"].isin(top)]
-        if rest.empty:
-            return main
-        other = (
-            rest.groupby(["report_period_key"], as_index=False)["measure_value_signed"]
-            .sum()
-        )
-        other["category_code"] = "Other"
-        other["category_name_primary"] = "Other"
-        other["hierarchy_level"] = 4
-        if "parent_category_code" in frame.columns:
-            other["parent_category_code"] = ""
-        return pd.concat([main, other], ignore_index=True)
-
-    def _country_panel(frame, title):
-        order = (
-            _period_sort(frame["report_period_key"].astype(str).unique().tolist())
-            if not frame.empty
-            else []
-        )
-        if frame.empty or not order:
-            return None
-        dom, rng = _cs.color_scale_spec(frame)
-        return _psc.build_stacked_bar(
-            frame,
-            _gdp,
-            x_col="report_period_key",
-            x_title="Period",
-            x_order=order,
-            title=title,
-            width=280,
-            height=420,
-            label_font_size=11,
-            show_legend=True,
-            color_domain=dom,
-            color_range=rng,
-        )
-
-    _exp_chart = _country_panel(
-        _top_countries(_exp_df),
-        f"PB6 export by country (top {_TOP_N} + Other, USD mn, % of GDP)",
-    )
-    _imp_chart = _country_panel(
-        _top_countries(_imp_df),
-        f"PB6 import by country (top {_TOP_N} + Other, USD mn, % of GDP)",
-    )
-    _sur_chart = _country_panel(
-        _top_countries(_sur_df, by_abs=True),
-        f"PB6 surplus by country (top {_TOP_N} by |surplus| + Other, USD mn, % of GDP)",
-    )
-    _parts = [c for c in (_exp_chart, _imp_chart, _sur_chart) if c is not None]
-    if not _parts:
-        pb6_country_chart = mo.md("_No PB6 country rows in the selected range._")
-    else:
-        _canvas = (
-            _alt.hconcat(*_parts).resolve_scale(color="independent", y="independent")
-            if len(_parts) > 1
-            else _parts[0]
-        )
-        pb6_country_chart = mo.ui.altair_chart(
-            _canvas.configure_axisY(grid=False, ticks=False, labels=False, domain=False)
-            .configure_legend(orient="bottom", labelLimit=280, titleLimit=200, columns=2)
-        )
-
-    pb6_country_chart
-
+    pb6_country_export, _ = _scope_pivot("export")
+    pb6_country_import, _ = _scope_pivot("import")
+    pb6_country_surplus, _ = _scope_pivot("surplus", "saldo")
     return pb6_country_export, pb6_country_import, pb6_country_surplus
 
 
