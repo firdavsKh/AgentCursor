@@ -23,10 +23,10 @@ From `AgentCursor`:
 python -m marimo edit .\apps\pb_load_all_marimo.py --mcp --no-token
 ```
 
-Or skeleton charts:
+Or the main explorer:
 
 ```powershell
-python -m marimo edit .\apps\pb_skeleton_marimo.py --mcp --no-token
+python -m marimo edit .\apps\pb_main.py --mcp --no-token
 ```
 
 `--no-token` enables auto-discovery for marimo-pair. `--mcp` exposes

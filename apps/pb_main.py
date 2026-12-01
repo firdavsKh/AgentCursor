@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Balance of Payments — top-down analytical skeleton (marimo).
+"""Balance of Payments — top-down analytical explorer (marimo).
 
 Walk PB indicators from presentation totals down the category tree.
 Uses prepared_model CSVs (run scripts/prepare_model_pieces.py first).
 
-  python -m marimo edit apps/pb_skeleton_marimo.py
+  python -m marimo edit apps/pb_main.py
 """
 
 import marimo
@@ -13,7 +13,7 @@ __generated_with = "0.25.0"
 app = marimo.App(
     width="columns",
     app_title="BoP Analytics",
-    layout_file="layouts/pb_skeleton_marimo.slides.json",
+    layout_file="layouts/pb_main.slides.json",
     sql_output="native",
 )
 
@@ -376,15 +376,16 @@ def period_calendar(fact_enriched, pd, tables):
 
 @app.cell
 def period_selector(mo, period_calendar):
-
     from datetime import date as _date
 
     _help = mo.md(r"""
     ### 1. Period range
 
-    Pick **from_date** and **to_date**. The workflow keeps every publication quarter whose calendar span overlaps that range.
+    Pick **from_date** and **to_date**. Tables and pivots keep every publication quarter whose calendar span overlaps that range.
 
-    Example: `2026-Q1` covers 2026-01-01 → 2026-03-31.
+    Charts use **quarter over quarter** only: the latest selected quarter and the same quarter in the previous year. Extra quarters in the range are omitted from charts unless a chart is marked to show more than two periods.
+
+    Example: `2026-Q1` covers 2026-01-01 > 2026-03-31.
     """)
 
     if period_calendar.empty:
@@ -397,7 +398,7 @@ def period_selector(mo, period_calendar):
         _max_d = period_calendar["period_end"].max().date()
         _default = (_min_d, _max_d)
         _rows = ", ".join(
-            f"`{r.report_period_key}` ({r.period_start.date()} → {r.period_end.date()})"
+            f"`{r.report_period_key}` ({r.period_start.date()} > {r.period_end.date()})"
             for r in period_calendar.itertuples()
         )
         _available_txt = f"Available publication periods: {_rows}"
@@ -406,7 +407,7 @@ def period_selector(mo, period_calendar):
         start=_min_d,
         stop=_max_d,
         value=_default,
-        label="from_date → to_date",
+        label="from_date > to_date",
     )
 
     mo.vstack(
@@ -423,6 +424,9 @@ def period_selector(mo, period_calendar):
 @app.cell
 def period_filter(fact_enriched, mo, pd, period_calendar, period_range):
     from datetime import date as _date
+
+    _il = __import__("importlib")
+    _qoq = _il.reload(_il.import_module("pb_styles.period_qoq"))
 
     _from_date, _to_date = period_range.value
     if isinstance(_from_date, str):
@@ -442,31 +446,51 @@ def period_filter(fact_enriched, mo, pd, period_calendar, period_range):
         ].copy()
 
     _selected_keys = set(selected_periods["report_period_key"].astype(str))
+    _filter_col = (
+        "publication_period_key"
+        if (not fact_enriched.empty and "publication_period_key" in fact_enriched.columns)
+        else "report_period_key"
+    )
     if fact_enriched.empty:
         facts_in_range = fact_enriched.copy()
     else:
-        _filter_col = (
-            "publication_period_key"
-            if "publication_period_key" in fact_enriched.columns
-            else "report_period_key"
-        )
         facts_in_range = fact_enriched[
             fact_enriched[_filter_col].astype(str).isin(_selected_keys)
         ].copy()
 
+    _pair = _qoq.chart_period_keys(sorted(_selected_keys))
+    if len(_selected_keys) > 1:
+        chart_period_keys = _pair
+        facts_for_charts = _qoq.restrict_periods(
+            facts_in_range, chart_period_keys, col=_filter_col
+        )
+        if "report_period_key" in facts_for_charts.columns:
+            facts_for_charts = _qoq.restrict_periods(
+                facts_for_charts, chart_period_keys, col="report_period_key"
+            )
+    else:
+        chart_period_keys = None
+        facts_for_charts = facts_in_range.copy() if facts_in_range is not None else facts_in_range
+
     _keys_txt = ", ".join(f"`{k}`" for k in sorted(_selected_keys)) or "_none_"
+    _chart_txt = (
+        ", ".join(f"`{k}`" for k in (_pair or []))
+        if len(_selected_keys) > 1
+        else "same as tables (one quarter selected; YoY lag rows stay on charts)"
+    )
     period_filter_status = mo.md(
         f"""
-    **Selected range:** `{_from_date}` → `{_to_date}`
+    **Selected range:** `{_from_date}` > `{_to_date}`
 
-    **Overlapping publication periods:** {_keys_txt}
+    **Tables / pivots (all overlapping quarters):** {_keys_txt}
+
+    **Charts (same quarter, previous vs current year):** {_chart_txt}
 
     **Fact rows in range:** **{len(facts_in_range):,}**
     """
     )
     period_filter_status
-    selected_periods, facts_in_range
-    return (facts_in_range,)
+    return chart_period_keys, facts_for_charts, facts_in_range
 
 
 @app.cell
@@ -506,6 +530,7 @@ def pb1_depth_pivot(pt_pb1_lvl1):
 @app.cell(hide_code=True)
 def pb1_depth_chart_yoy(
     Path,
+    chart_period_keys,
     fact_enriched,
     facts_in_range,
     mo,
@@ -578,10 +603,13 @@ def pb1_depth_chart_yoy(
 
     _long_bucket = _psc.pivot_to_long(pb1_depth_pivot)
 
+    _qoq = __import__("importlib").reload(__import__("pb_styles.period_qoq", fromlist=["period_qoq"]))
     _long_bucket = _long_bucket[_long_bucket["category_code"].astype(str) != "V."]
+    _long_bucket = _qoq.restrict_periods(_long_bucket, chart_period_keys)
     _period_order = _period_sort(_long_bucket["report_period_key"].astype(str).unique().tolist())
 
     _lag_df = _pb1_lvl1[_pb1_lvl1["category_code"].astype(str) != "V."].copy() if "category_code" in _pb1_lvl1.columns else _pb1_lvl1
+    _lag_df = _qoq.restrict_periods(_lag_df, chart_period_keys)
     _lag_order = _period_sort(_lag_df["report_period_key"].astype(str).unique().tolist()) if not _lag_df.empty else []
 
     # Same category_code → same hex on both panels (union domain, even if V. is only on the left).
@@ -633,7 +661,8 @@ def pb1_depth_chart_yoy(
 
 
 @app.cell(hide_code=True)
-def pb1_lvl2_chart(Path, mo, model_dir, pb1_df, pd):
+def pb1_lvl2_chart(Path, chart_period_keys, mo, model_dir, pb1_df, pd):
+    _qoq = __import__("importlib").reload(__import__("pb_styles.period_qoq", fromlist=["period_qoq"]))
     _alt = __import__("altair")
     _cs = __import__("importlib").reload(
         __import__("pb_styles.color_schema", fromlist=["COLOR_SCHEMA"])
@@ -660,14 +689,15 @@ def pb1_lvl2_chart(Path, mo, model_dir, pb1_df, pd):
     if "category_code" in _pb1_lvl2.columns:
         _pb1_lvl2 = _pb1_lvl2[_pb1_lvl2["category_code"].astype(str) != "VI."]
 
-    _order = _period_sort(_pb1_lvl2["report_period_key"].astype(str).unique().tolist()) if not _pb1_lvl2.empty else []
-    _dom, _rng = _cs.color_scale_spec(_pb1_lvl2)
+    _lvl2_chart_df = _qoq.restrict_periods(_pb1_lvl2, chart_period_keys)
+    _order = _period_sort(_lvl2_chart_df["report_period_key"].astype(str).unique().tolist()) if not _lvl2_chart_df.empty else []
+    _dom, _rng = _cs.color_scale_spec(_lvl2_chart_df)
 
-    if _pb1_lvl2.empty or not _order:
+    if _lvl2_chart_df.empty or not _order:
         pb1_lvl2_chart = mo.md("_No PB1 hierarchy level-2 rows in the selected range._")
     else:
         _chart = _psc.build_stacked_bar(
-            _pb1_lvl2,
+            _lvl2_chart_df,
             _gdp,
             x_col="report_period_key",
             x_title="Period",
@@ -707,7 +737,8 @@ def _(pb1_lvl2_chart):
 
 
 @app.cell(hide_code=True)
-def pb1_gs_chart(Path, mo, model_dir, pb1_df, pd):
+def pb1_gs_chart(Path, chart_period_keys, mo, model_dir, pb1_df, pd):
+    _qoq = __import__("importlib").reload(__import__("pb_styles.period_qoq", fromlist=["period_qoq"]))
     _alt = __import__("altair")
     _cs = __import__("importlib").reload(
         __import__("pb_styles.color_schema", fromlist=["COLOR_SCHEMA"])
@@ -775,6 +806,7 @@ def pb1_gs_chart(Path, mo, model_dir, pb1_df, pd):
     )
 
     def _gs_panel(frame, title):
+        frame = _qoq.restrict_periods(frame, chart_period_keys)
         order = (
             _period_sort(frame["report_period_key"].astype(str).unique().tolist())
             if not frame.empty
@@ -860,7 +892,15 @@ def pb56_region_heading(mo):
 
 
 @app.cell(hide_code=True)
-def pb5_region_chart(Path, facts_in_range, mo, model_dir, pd):
+def pb5_region_chart(
+    Path,
+    chart_period_keys,
+    facts_in_range,
+    mo,
+    model_dir,
+    pd,
+):
+    _qoq = __import__("importlib").reload(__import__("pb_styles.period_qoq", fromlist=["period_qoq"]))
     _re = __import__("re")
     _alt = __import__("altair")
     _cs = __import__("importlib").reload(
@@ -911,6 +951,7 @@ def pb5_region_chart(Path, facts_in_range, mo, model_dir, pd):
     pb5_region_surplus, pb5_region_surplus_long = _scope_pivot("surplus")
 
     def _region_panel(frame, title):
+        frame = _qoq.restrict_periods(frame, chart_period_keys)
         order = (
             _period_sort(frame["report_period_key"].astype(str).unique().tolist())
             if not frame.empty
@@ -957,7 +998,15 @@ def pb5_region_chart(Path, facts_in_range, mo, model_dir, pd):
 
 
 @app.cell(hide_code=True)
-def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
+def pb6_region_chart(
+    Path,
+    chart_period_keys,
+    facts_in_range,
+    mo,
+    model_dir,
+    pd,
+):
+    _qoq = __import__("importlib").reload(__import__("pb_styles.period_qoq", fromlist=["period_qoq"]))
     _re = __import__("re")
     _alt = __import__("altair")
     _cs = __import__("importlib").reload(
@@ -1019,6 +1068,7 @@ def pb6_region_chart(Path, facts_in_range, mo, model_dir, pd):
         )
 
     def _region_panel(frame, title, *, grouped=False):
+        frame = _qoq.restrict_periods(frame, chart_period_keys)
         order = (
             _period_sort(frame["report_period_key"].astype(str).unique().tolist())
             if not frame.empty
@@ -1157,15 +1207,15 @@ def pb56_country_heading(mo):
 
 
 @app.cell(hide_code=True)
-def country_band_data(Path, facts_in_range, model_dir):
+def country_band_data(Path, facts_for_charts, model_dir):
     _il = __import__("importlib")
     _il.reload(_il.import_module("pb_styles.color_schema"))
     _cb = _il.reload(_il.import_module("pb_styles.country_bands"))
     _pb_gdp = _il.reload(_il.import_module("pb_gdp"))
     _il.reload(_il.import_module("pb_styles.pb1_stacked_chart"))
 
-    pb5_country_long = _cb.geo_frame(facts_in_range, "PB5")
-    pb6_country_long = _cb.geo_frame(facts_in_range, "PB6")
+    pb5_country_long = _cb.geo_frame(facts_for_charts, "PB5")
+    pb6_country_long = _cb.geo_frame(facts_for_charts, "PB6")
     country_rank = _cb.rank_countries(pb5_country_long, pb6_country_long)
     country_hex = _cb.color_map(country_rank)
     country_gdp = _pb_gdp.load_gdp_fact(
